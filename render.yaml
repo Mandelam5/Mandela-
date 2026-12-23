@@ -4,12 +4,12 @@ services:
     runtime: node
     plan: free
     buildCommand: npm install --include=dev --legacy-peer-deps && npm run build
-    startCommand: npm start
+    startCommand: NODE_ENV=production npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
-        value: 22.24.0
+        value: 22.14.0
       - key: VELVORA_ENCRYPTION_KEY
         generateValue: true

@@ -4,7 +4,6 @@ import type { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 import { z } from 'zod';
 import {
   buildOtpauthUri,
@@ -46,8 +45,8 @@ import {
   verifyOtpHash,
 } from './server/otp.ts';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const _filename = fileURLToPath(import.meta.url);
+void _filename;
 
 const PORT = Number(process.env.PORT) || 3000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -1625,6 +1624,7 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     process.env.DISABLE_HMR = process.env.DISABLE_HMR || 'true';
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -1690,7 +1690,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('vite-error-ove
     }
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
+    const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       const indexFile = path.join(distDir, 'index.html');
