@@ -4,6 +4,6 @@
     <string name="title_activity_main">VELVORA</string>
     <string name="package_name">com.velvora.app</string>
     <string name="custom_url_scheme">velvora</string>
-    <!-- Replace with your deployed VELVORA HTTPS URL before building the APK -->
-    <string name="velvora_app_url">https://YOUR-VELVORA-HOST.example.com</string>
+    <!-- Override via GitHub Actions workflow_dispatch input if you move to a custom domain -->
+    <string name="velvora_app_url">https://ais-pre-qla5ivdh2mv7hlha2ra35k-767910545123.europe-west3.run.app</string>
 </resources>
