@@ -1,0 +1,6 @@
+{
+  "name": "VELVORA",
+  "description": "Mobile-first workspace with secure authentication, TOTP verification, API management, notifications, activity history, and Android Capacitor packaging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

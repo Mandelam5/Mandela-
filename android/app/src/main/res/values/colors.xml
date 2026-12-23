@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="velvora_bg_dark">#0B0E14</color>
+    <color name="velvora_surface_dark">#131822</color>
+    <color name="velvora_accent">#2451F5</color>
+    <color name="velvora_accent_dark">#4C74FF</color>
+    <color name="velvora_ink">#F1F4F9</color>
+</resources>

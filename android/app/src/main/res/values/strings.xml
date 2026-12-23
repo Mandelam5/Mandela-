@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VELVORA</string>
+    <string name="title_activity_main">VELVORA</string>
+    <string name="package_name">com.velvora.app</string>
+    <string name="custom_url_scheme">velvora</string>
+    <!-- Replace with your deployed VELVORA HTTPS URL before building the APK -->
+    <string name="velvora_app_url">https://YOUR-VELVORA-HOST.example.com</string>
+</resources>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Velvora" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/velvora_accent</item>
+        <item name="colorPrimaryVariant">@color/velvora_accent_dark</item>
+        <item name="android:windowBackground">@color/velvora_bg_dark</item>
+        <item name="android:statusBarColor">@color/velvora_bg_dark</item>
+        <item name="android:navigationBarColor">@color/velvora_bg_dark</item>
+    </style>
+
+    <style name="Theme.Velvora.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/velvora_bg_dark</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
+        <item name="postSplashScreenTheme">@style/Theme.Velvora</item>
+    </style>
+</resources>

@@ -1,0 +1,72 @@
+name: Build VELVORA Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      velvora_app_url:
+        description: 'Your deployed VELVORA HTTPS URL (e.g. https://your-app.run.app)'
+        required: true
+        type: string
+  push:
+    branches: [ main ]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Configure VELVORA backend URL
+        if: ${{ github.event.inputs.velvora_app_url != '' }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const p = 'android/app/src/main/res/values/strings.xml';
+            const rawUrl = process.env.VELVORA_URL;
+            const safeUrl = rawUrl.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+            let xml = fs.readFileSync(p, 'utf8');
+            xml = xml.replace(/<string name=\"velvora_app_url\">.*?<\/string>/, '<string name=\"velvora_app_url\">' + safeUrl + '</string>');
+            fs.writeFileSync(p, xml);
+          "
+        env:
+          VELVORA_URL: ${{ github.event.inputs.velvora_app_url }}
+
+      - name: Build Debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Build Signed Release APK (when secrets configured)
+        if: ${{ secrets.VELVORA_KEYSTORE_BASE64 != '' }}
+        working-directory: android
+        env:
+          VELVORA_KEYSTORE_BASE64: ${{ secrets.VELVORA_KEYSTORE_BASE64 }}
+          VELVORA_KEYSTORE_PASSWORD: ${{ secrets.VELVORA_KEYSTORE_PASSWORD }}
+          VELVORA_KEY_ALIAS: ${{ secrets.VELVORA_KEY_ALIAS }}
+          VELVORA_KEY_PASSWORD: ${{ secrets.VELVORA_KEY_PASSWORD }}
+        run: |
+          echo "$VELVORA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/velvora-release.jks"
+          export VELVORA_KEYSTORE_PATH="$RUNNER_TEMP/velvora-release.jks"
+          gradle assembleRelease --no-daemon
+
+      - name: Upload VELVORA APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: velvora-apk
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+            android/app/build/outputs/apk/release/*.apk

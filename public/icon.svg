@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="VELVORA">
+  <rect width="512" height="512" rx="112" fill="#0B0E14"/>
+  <path d="M128 136h68l68 186 42-104 38 74-64 112h-48L128 136z" fill="#DDE3EE"/>
+  <path d="M316 136h68L256 404l-32-64 92-204z" fill="#3B66FF"/>
+  <path d="M316 136h26L238 370l-14-30 92-204z" fill="#6F90FF" fill-opacity="0.55"/>
+</svg>
