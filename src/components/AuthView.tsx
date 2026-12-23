@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Eye,
@@ -19,6 +19,7 @@ import {
   VELVORA_ICON_SRC,
   VelvoraLogo,
 } from './VelvoraBrand';
+import { OtpInput } from './OtpInput';
 
 type AuthMode = 'login' | 'register' | 'recover';
 
@@ -43,10 +44,28 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [newPassword, setNewPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [requiresTotp, setRequiresTotp] = useState(false);
+  const [recoverChannel, setRecoverChannel] = useState<'totp' | 'email' | 'telegram'>('totp');
+  const [otpSent, setOtpSent] = useState(false);
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [healthProviders, setHealthProviders] = useState<ProviderCapabilities>({
+    totpSupported: true,
+    emailProviderConfigured: false,
+    smsProviderConfigured: false,
+    telegramProviderConfigured: false,
+    persistentEncryptionKey: false,
+  });
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+
+  useEffect(() => {
+    void apiRequest<{ providers?: ProviderCapabilities }>('/api/health', { skipAuthRedirect: true })
+      .then((res) => {
+        if (res.providers) setHealthProviders(res.providers);
+      })
+      .catch(() => {});
+  }, []);
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
@@ -54,6 +73,32 @@ export const AuthView: React.FC<AuthViewProps> = ({
     setInfo(null);
     setRequiresTotp(false);
     setTotpCode('');
+    setOtpSent(false);
+  };
+
+  const handleRequestOtp = async () => {
+    if (recoverChannel === 'totp') return;
+    if (!email.trim()) {
+      setError('Enter your account email first.');
+      return;
+    }
+    setError(null);
+    setInfo(null);
+    setSendingOtp(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; message: string }>('/api/auth/otp/request', {
+        method: 'POST',
+        body: { email, channel: recoverChannel, purpose: 'recover' },
+        skipAuthRedirect: true,
+      });
+      setOtpSent(true);
+      setInfo(res.message);
+      onToast('info', `Verification code requested via ${recoverChannel}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to send OTP code.');
+    } finally {
+      setSendingOtp(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -102,15 +147,23 @@ export const AuthView: React.FC<AuthViewProps> = ({
           onAuthenticated(res.token, res.user, res.providers);
         }
       } else if (mode === 'recover') {
-        const res = await apiRequest<{ ok: boolean; message: string }>('/api/auth/recover', {
-          method: 'POST',
-          body: { email, totpCode, newPassword },
-          skipAuthRedirect: true,
-        });
+        const res =
+          recoverChannel === 'totp'
+            ? await apiRequest<{ ok: boolean; message: string }>('/api/auth/recover', {
+                method: 'POST',
+                body: { email, totpCode, newPassword },
+                skipAuthRedirect: true,
+              })
+            : await apiRequest<{ ok: boolean; message: string }>('/api/auth/otp/verify-recover', {
+                method: 'POST',
+                body: { email, channel: recoverChannel, code: totpCode, newPassword },
+                skipAuthRedirect: true,
+              });
         setMode('login');
         setPassword('');
         setNewPassword('');
         setTotpCode('');
+        setOtpSent(false);
         setInfo(res.message);
         onToast('success', 'Password updated. You can sign in now.');
       }
@@ -364,29 +417,84 @@ export const AuthView: React.FC<AuthViewProps> = ({
               </div>
             )}
 
+            {mode === 'recover' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#E8EBF1] p-1 dark:bg-[#131822]">
+                  {([
+                    { id: 'totp', label: 'TOTP App' },
+                    { id: 'email', label: 'Email OTP' },
+                    { id: 'telegram', label: 'Telegram' },
+                  ] as const).map((ch) => (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => {
+                        setRecoverChannel(ch.id);
+                        setOtpSent(false);
+                        setTotpCode('');
+                        setError(null);
+                      }}
+                      className={`min-h-[36px] rounded-lg px-2 text-xs font-semibold transition-colors ${
+                        recoverChannel === ch.id
+                          ? 'bg-white text-[#0F141E] shadow-sm dark:bg-[#222938] dark:text-white'
+                          : 'text-[#5C6575] dark:text-[#8E98AA]'
+                      }`}
+                    >
+                      {ch.label}
+                    </button>
+                  ))}
+                </div>
+
+                {recoverChannel !== 'totp' && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E3E6EC] bg-white px-3 py-2.5 text-xs dark:border-[#252D3F] dark:bg-[#131822]">
+                    <span className="text-[#5C6575] dark:text-[#8E98AA]">
+                      {recoverChannel === 'email'
+                        ? healthProviders.emailProviderConfigured
+                          ? 'Email delivery ready'
+                          : 'Requires RESEND_API_KEY on server'
+                        : healthProviders.telegramProviderConfigured
+                        ? 'Telegram bot ready'
+                        : 'Requires TELEGRAM_BOT_TOKEN on server'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={sendingOtp}
+                      onClick={handleRequestOtp}
+                      className="min-h-[34px] shrink-0 rounded-lg bg-[#2451F5]/10 px-3 text-xs font-semibold text-[#2451F5] hover:bg-[#2451F5]/20 disabled:opacity-50 dark:bg-[#4C74FF]/15 dark:text-[#8FA8FF]"
+                    >
+                      {sendingOtp ? 'Sending...' : otpSent ? 'Resend code' : 'Send code'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {(mode === 'recover' || (mode === 'login' && requiresTotp)) && (
               <div>
-                <label
-                  htmlFor="auth-totp"
-                  className="mb-1.5 block text-xs font-medium text-[#394253] dark:text-[#C5CCD9]"
-                >
-                  Authenticator OTP code (6 digits)
-                </label>
-                <div className="relative">
-                  <ShieldCheck className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#808999]" />
-                  <input
-                    id="auth-totp"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={6}
-                    required
-                    value={totpCode}
-                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="000000"
-                    className="min-h-[48px] w-full rounded-xl border border-[#D8DCE5] bg-white pl-10 pr-4 font-mono text-base tracking-[0.35em] text-[#0F141E] tabular-nums placeholder-[#8E98AA] transition-colors focus:border-[#2451F5] focus:outline-none dark:border-[#252D3F] dark:bg-[#131822] dark:text-white dark:placeholder-[#5E687B] dark:focus:border-[#4C74FF]"
-                  />
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="auth-totp-0"
+                    className="flex items-center gap-1.5 text-xs font-medium text-[#394253] dark:text-[#C5CCD9]"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#2451F5] dark:text-[#6F90FF]" />
+                    {mode === 'recover' && recoverChannel === 'email'
+                      ? 'Email OTP code'
+                      : mode === 'recover' && recoverChannel === 'telegram'
+                      ? 'Telegram OTP code'
+                      : 'Authenticator OTP code'}
+                  </label>
+                  <span className="text-[11px] tabular-nums text-[#6E7787] dark:text-[#788296]">
+                    6 digits · paste supported
+                  </span>
                 </div>
+                <OtpInput
+                  idPrefix="auth-totp"
+                  value={totpCode}
+                  onChange={setTotpCode}
+                  disabled={busy}
+                  error={Boolean(error && /code|otp|2fa/i.test(error))}
+                  autoFocus
+                />
               </div>
             )}
 

@@ -20,6 +20,7 @@ export interface UserRecord {
   totpEnabled: boolean;
   totpEncryptedSecret: string | null;
   totpPendingEncryptedSecret: string | null;
+  telegramChatId: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -38,6 +39,7 @@ export interface ApiConfigRecord {
   id: string;
   userId: string;
   name: string;
+  category: 'general' | 'whatsapp' | 'webhook' | 'gateway';
   baseUrl: string;
   authType: 'none' | 'bearer' | 'header';
   headerName: string;
@@ -47,9 +49,62 @@ export interface ApiConfigRecord {
   lastStatus: 'untested' | 'reachable' | 'error';
   lastHttpCode: number | null;
   lastLatencyMs: number | null;
+  lastError: string | null;
   lastCheckedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface WhatsAppAccountRecord {
+  id: string;
+  userId: string;
+  label: string;
+  displayPhoneNumber: string;
+  phoneNumberId: string;
+  wabaId: string;
+  verifiedName: string;
+  apiVersion: string;
+  tokenEncrypted: string;
+  tokenPreview: string;
+  status: 'unverified' | 'connected' | 'error';
+  qualityRating: string;
+  lastError: string | null;
+  lastCheckedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SecurityIncidentRecord {
+  id: string;
+  userId: string;
+  title: string;
+  category:
+    | 'phishing'
+    | 'impersonation'
+    | 'unauthorized_access'
+    | 'spam_abuse'
+    | 'suspicious_api'
+    | 'other';
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  status: 'open' | 'under_review' | 'resolved' | 'dismissed';
+  referenceContact: string;
+  description: string;
+  reviewNotes: string;
+  evidenceRef: string;
+  whatsappAccountId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OtpChallengeRecord {
+  id: string;
+  userId: string;
+  channel: 'email' | 'telegram';
+  purpose: 'recover' | 'verify_channel';
+  codeHash: string;
+  attempts: number;
+  expiresAt: string;
+  createdAt: string;
 }
 
 export interface NotificationRecord {
@@ -76,6 +131,9 @@ export interface VelvoraStoreData {
   users: UserRecord[];
   sessions: SessionRecord[];
   apiConfigs: ApiConfigRecord[];
+  whatsappAccounts: WhatsAppAccountRecord[];
+  securityIncidents: SecurityIncidentRecord[];
+  otpChallenges: OtpChallengeRecord[];
   notifications: NotificationRecord[];
   activityLog: ActivityRecord[];
 }
@@ -87,6 +145,9 @@ const EMPTY_STORE: VelvoraStoreData = {
   users: [],
   sessions: [],
   apiConfigs: [],
+  whatsappAccounts: [],
+  securityIncidents: [],
+  otpChallenges: [],
   notifications: [],
   activityLog: [],
 };
@@ -110,9 +171,23 @@ export function loadStore(): VelvoraStoreData {
     const raw = fs.readFileSync(STORE_PATH, 'utf8');
     const parsed = JSON.parse(raw) as Partial<VelvoraStoreData>;
     cache = {
-      users: Array.isArray(parsed.users) ? parsed.users : [],
+      users: Array.isArray(parsed.users)
+        ? parsed.users.map((u) => ({
+            ...u,
+            telegramChatId: typeof u.telegramChatId === 'string' ? u.telegramChatId : '',
+          }))
+        : [],
       sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-      apiConfigs: Array.isArray(parsed.apiConfigs) ? parsed.apiConfigs : [],
+      apiConfigs: Array.isArray(parsed.apiConfigs)
+        ? parsed.apiConfigs.map((a) => ({
+            ...a,
+            category: a.category || 'general',
+            lastError: typeof a.lastError === 'string' ? a.lastError : null,
+          }))
+        : [],
+      whatsappAccounts: Array.isArray(parsed.whatsappAccounts) ? parsed.whatsappAccounts : [],
+      securityIncidents: Array.isArray(parsed.securityIncidents) ? parsed.securityIncidents : [],
+      otpChallenges: Array.isArray(parsed.otpChallenges) ? parsed.otpChallenges : [],
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
       activityLog: Array.isArray(parsed.activityLog) ? parsed.activityLog : [],
     };
@@ -150,6 +225,7 @@ export function sanitizeUser(user: UserRecord) {
     apiAlerts: user.apiAlerts,
     pushDigest: user.pushDigest,
     totpEnabled: user.totpEnabled,
+    telegramChatId: user.telegramChatId || '',
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };
@@ -159,6 +235,7 @@ export function sanitizeApiConfig(api: ApiConfigRecord) {
   return {
     id: api.id,
     name: api.name,
+    category: api.category || 'general',
     baseUrl: api.baseUrl,
     authType: api.authType,
     headerName: api.headerName,
@@ -168,26 +245,52 @@ export function sanitizeApiConfig(api: ApiConfigRecord) {
     lastStatus: api.lastStatus,
     lastHttpCode: api.lastHttpCode,
     lastLatencyMs: api.lastLatencyMs,
+    lastError: api.lastError ?? null,
     lastCheckedAt: api.lastCheckedAt,
     createdAt: api.createdAt,
     updatedAt: api.updatedAt,
   };
 }
 
+export function sanitizeWhatsAppAccount(acc: WhatsAppAccountRecord) {
+  return {
+    id: acc.id,
+    label: acc.label,
+    displayPhoneNumber: acc.displayPhoneNumber,
+    phoneNumberId: acc.phoneNumberId,
+    wabaId: acc.wabaId,
+    verifiedName: acc.verifiedName,
+    apiVersion: acc.apiVersion,
+    hasToken: Boolean(acc.tokenEncrypted),
+    tokenPreview: acc.tokenPreview,
+    status: acc.status,
+    qualityRating: acc.qualityRating,
+    lastError: acc.lastError,
+    lastCheckedAt: acc.lastCheckedAt,
+    createdAt: acc.createdAt,
+    updatedAt: acc.updatedAt,
+  };
+}
+
 export function getProviderCapabilities() {
-  const emailConfigured = Boolean(process.env.RESEND_API_KEY?.trim() && process.env.OTP_EMAIL_FROM?.trim());
+  const emailConfigured = Boolean(
+    process.env.RESEND_API_KEY?.trim() && process.env.OTP_EMAIL_FROM?.trim()
+  );
   const smsConfigured = Boolean(
     process.env.TWILIO_ACCOUNT_SID?.trim() &&
       process.env.TWILIO_AUTH_TOKEN?.trim() &&
       process.env.TWILIO_VERIFY_SERVICE_SID?.trim()
   );
+  const telegramConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
   const persistentEncryptionKey = Boolean(
-    process.env.VELVORA_ENCRYPTION_KEY?.trim() && process.env.VELVORA_ENCRYPTION_KEY.trim().length >= 16
+    process.env.VELVORA_ENCRYPTION_KEY?.trim() &&
+      process.env.VELVORA_ENCRYPTION_KEY.trim().length >= 16
   );
   return {
     totpSupported: true,
     emailProviderConfigured: emailConfigured,
     smsProviderConfigured: smsConfigured,
+    telegramProviderConfigured: telegramConfigured,
     persistentEncryptionKey,
   };
 }
@@ -209,7 +312,6 @@ export function logActivity(
     deviceLabel,
     createdAt: new Date().toISOString(),
   });
-  // Cap per-user log retention to 500 entries to keep storage compact
   let count = 0;
   store.activityLog = store.activityLog.filter((item) => {
     if (item.userId !== userId) return true;

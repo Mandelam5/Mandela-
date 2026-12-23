@@ -20,6 +20,7 @@ interface ApisViewProps {
 interface EditorState {
   id: string | null;
   name: string;
+  category: ApiEndpoint['category'];
   baseUrl: string;
   authType: 'none' | 'bearer' | 'header';
   headerName: string;
@@ -31,12 +32,20 @@ interface EditorState {
 const EMPTY_EDITOR: EditorState = {
   id: null,
   name: '',
+  category: 'whatsapp',
   baseUrl: 'https://',
   authType: 'bearer',
   headerName: 'X-API-Key',
   apiKey: '',
   keepExistingKey: false,
   enabled: true,
+};
+
+const API_CATEGORY_LABELS: Record<ApiEndpoint['category'], string> = {
+  general: 'General API',
+  whatsapp: 'WhatsApp Cloud',
+  webhook: 'Webhook',
+  gateway: 'Gateway',
 };
 
 export const ApisView: React.FC<ApisViewProps> = ({ onToast }) => {
@@ -66,6 +75,7 @@ export const ApisView: React.FC<ApisViewProps> = ({ onToast }) => {
     setEditor({
       id: item.id,
       name: item.name,
+      category: item.category || 'general',
       baseUrl: item.baseUrl,
       authType: item.authType,
       headerName: item.headerName || 'X-API-Key',
@@ -85,6 +95,7 @@ export const ApisView: React.FC<ApisViewProps> = ({ onToast }) => {
           method: 'PATCH',
           body: {
             name: editor.name,
+            category: editor.category,
             baseUrl: editor.baseUrl,
             authType: editor.authType,
             headerName: editor.headerName,
@@ -100,6 +111,7 @@ export const ApisView: React.FC<ApisViewProps> = ({ onToast }) => {
           method: 'POST',
           body: {
             name: editor.name,
+            category: editor.category,
             baseUrl: editor.baseUrl,
             authType: editor.authType,
             headerName: editor.headerName,
@@ -171,7 +183,7 @@ export const ApisView: React.FC<ApisViewProps> = ({ onToast }) => {
             API Configuration
           </h1>
           <p className="mt-1 text-sm text-[#5C6575] dark:text-[#8E98AA]">
-            Store encrypted external API keys and verify endpoint reachability from the server.
+            Encrypted credential storage, WhatsApp/webhook diagnostics, and live reachability checks.
           </p>
         </div>
         <button
@@ -183,6 +195,29 @@ export const ApisView: React.FC<ApisViewProps> = ({ onToast }) => {
           New endpoint
         </button>
       </section>
+
+      {apis.length > 0 && (
+        <section className="grid grid-cols-3 gap-3">
+          <div className="rounded-xl border border-[#E3E6EC] bg-white px-4 py-3 dark:border-[#222938] dark:bg-[#131822]">
+            <div className="text-[11px] text-[#6E7787] dark:text-[#788296]">Total endpoints</div>
+            <div className="mt-1 font-display text-lg font-semibold tabular-nums text-[#0F141E] dark:text-white">
+              {apis.length}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#E3E6EC] bg-white px-4 py-3 dark:border-[#222938] dark:bg-[#131822]">
+            <div className="text-[11px] text-[#6E7787] dark:text-[#788296]">Reachable</div>
+            <div className="mt-1 font-display text-lg font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+              {apis.filter((a) => a.lastStatus === 'reachable').length}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#E3E6EC] bg-white px-4 py-3 dark:border-[#222938] dark:bg-[#131822]">
+            <div className="text-[11px] text-[#6E7787] dark:text-[#788296]">Errors</div>
+            <div className="mt-1 font-display text-lg font-semibold tabular-nums text-red-600 dark:text-red-400">
+              {apis.filter((a) => a.lastStatus === 'error').length}
+            </div>
+          </div>
+        </section>
+      )}
 
       {loading ? (
         <div className="space-y-3">
@@ -240,6 +275,10 @@ export const ApisView: React.FC<ApisViewProps> = ({ onToast }) => {
                 </div>
 
                 <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#5C6575] dark:text-[#8E98AA]">
+                  <span className="font-medium text-[#2451F5] dark:text-[#7899FF]">
+                    {API_CATEGORY_LABELS[item.category || 'general']}
+                  </span>
+                  <span aria-hidden="true">·</span>
                   <span>
                     Auth: {item.authType === 'none' ? 'None' : item.authType === 'bearer' ? 'Bearer token' : item.headerName}
                   </span>
@@ -273,6 +312,11 @@ export const ApisView: React.FC<ApisViewProps> = ({ onToast }) => {
                     </span>
                   )}
                 </div>
+                {item.lastStatus === 'error' && item.lastError && (
+                  <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">
+                    {item.lastError}
+                  </p>
+                )}
               </div>
 
               <div className="mt-5 flex items-center gap-2 border-t border-[#ECEFF4] pt-4 dark:border-[#1F2636]">
@@ -346,6 +390,27 @@ export const ApisView: React.FC<ApisViewProps> = ({ onToast }) => {
                   placeholder="Production Gateway"
                   className="min-h-[44px] w-full rounded-xl border border-[#D8DCE5] bg-white px-3.5 text-sm text-[#0F141E] focus:border-[#2451F5] focus:outline-none dark:border-[#252D3F] dark:bg-[#0E131D] dark:text-white"
                 />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[#394253] dark:text-[#C5CCD9]">
+                  Category
+                </label>
+                <select
+                  value={editor.category}
+                  onChange={(e) =>
+                    setEditor({
+                      ...editor,
+                      category: e.target.value as EditorState['category'],
+                    })
+                  }
+                  className="min-h-[44px] w-full rounded-xl border border-[#D8DCE5] bg-white px-3.5 text-sm text-[#0F141E] focus:border-[#2451F5] focus:outline-none dark:border-[#252D3F] dark:bg-[#0E131D] dark:text-white"
+                >
+                  <option value="whatsapp">WhatsApp Cloud API</option>
+                  <option value="webhook">Webhook Endpoint</option>
+                  <option value="gateway">API Gateway</option>
+                  <option value="general">General API</option>
+                </select>
               </div>
 
               <div>

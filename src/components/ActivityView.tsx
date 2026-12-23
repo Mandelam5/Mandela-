@@ -5,6 +5,7 @@ import { ActivityItem } from '../types';
 
 interface ActivityViewProps {
   onToast: (kind: 'success' | 'error' | 'info', message: string) => void;
+  embedded?: boolean;
 }
 
 const CATEGORIES = [
@@ -16,7 +17,7 @@ const CATEGORIES = [
   { id: 'settings', label: 'Settings' },
 ] as const;
 
-export const ActivityView: React.FC<ActivityViewProps> = ({ onToast }) => {
+export const ActivityView: React.FC<ActivityViewProps> = ({ onToast, embedded = false }) => {
   const [items, setItems] = useState<ActivityItem[]>([]);
   const [category, setCategory] = useState<string>('all');
   const [query, setQuery] = useState('');
@@ -77,13 +78,19 @@ export const ActivityView: React.FC<ActivityViewProps> = ({ onToast }) => {
   };
 
   return (
-    <div className="space-y-6 animate-velvora-enter">
+    <div className="space-y-5 animate-velvora-enter">
       <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-[#0F141E] dark:text-white">
-            Activity History
-          </h1>
-          <p className="mt-1 text-sm text-[#5C6575] dark:text-[#8E98AA]">
+          {embedded ? (
+            <h2 className="font-display text-lg font-semibold text-[#0F141E] dark:text-white">
+              Security &amp; Account Activity Log
+            </h2>
+          ) : (
+            <h1 className="font-display text-2xl font-semibold tracking-tight text-[#0F141E] dark:text-white">
+              Activity History
+            </h1>
+          )}
+          <p className="mt-1 text-xs text-[#5C6575] dark:text-[#8E98AA] sm:text-sm">
             Chronological audit log of sign-ins, security events, and workspace edits.
           </p>
         </div>

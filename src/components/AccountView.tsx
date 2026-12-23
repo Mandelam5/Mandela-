@@ -15,6 +15,7 @@ import QRCode from 'qrcode';
 import { apiRequest, formatRelativeTime } from '../lib/api';
 import { ProviderCapabilities, SessionItem, ThemeMode, UserProfile } from '../types';
 import { VELVORA_ICON_SRC } from './VelvoraBrand';
+import { OtpInput } from './OtpInput';
 
 export type AccountSection = 'profile' | 'security' | 'preferences' | 'android';
 
@@ -81,6 +82,11 @@ export const AccountView: React.FC<AccountViewProps> = ({
   const [apiAlerts, setApiAlerts] = useState(user.apiAlerts);
   const [pushDigest, setPushDigest] = useState(user.pushDigest);
 
+  // Telegram OTP link state
+  const [telegramChatId, setTelegramChatId] = useState(user.telegramChatId || '');
+  const [savingTelegram, setSavingTelegram] = useState(false);
+  const [testingChannel, setTestingChannel] = useState<'email' | 'telegram' | null>(null);
+
   useEffect(() => {
     setSection(initialSection);
   }, [initialSection]);
@@ -96,6 +102,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
     setSecurityAlerts(user.securityAlerts);
     setApiAlerts(user.apiAlerts);
     setPushDigest(user.pushDigest);
+    setTelegramChatId(user.telegramChatId || '');
   }, [user]);
 
   const loadSessions = async () => {
@@ -266,6 +273,41 @@ export const AccountView: React.FC<AccountViewProps> = ({
       onToast('success', 'Preference saved.');
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'Failed to update setting.');
+    }
+  };
+
+  const handleSaveTelegram = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingTelegram(true);
+    try {
+      const res = await apiRequest<{ user: UserProfile }>('/api/me/security-channels', {
+        method: 'PATCH',
+        body: { telegramChatId },
+      });
+      onUserUpdated(res.user);
+      onToast(
+        'success',
+        res.user.telegramChatId ? 'Telegram Chat ID saved.' : 'Telegram Chat ID removed.'
+      );
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Could not save Telegram Chat ID.');
+    } finally {
+      setSavingTelegram(false);
+    }
+  };
+
+  const handleTestOtpChannel = async (channel: 'email' | 'telegram') => {
+    setTestingChannel(channel);
+    try {
+      const res = await apiRequest<{ message: string }>('/api/me/otp/test', {
+        method: 'POST',
+        body: { channel },
+      });
+      onToast('success', res.message);
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'OTP test delivery failed.');
+    } finally {
+      setTestingChannel(null);
     }
   };
 
@@ -538,19 +580,20 @@ export const AccountView: React.FC<AccountViewProps> = ({
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-[#394253] dark:text-[#C5CCD9]">
+                    <label
+                      htmlFor="totp-verify-0"
+                      className="mb-2 block text-xs font-medium text-[#394253] dark:text-[#C5CCD9]"
+                    >
                       Verify 6-digit code
                     </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      required
-                      value={totpCode}
-                      onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="000000"
-                      className="min-h-[46px] w-full max-w-xs rounded-xl border border-[#D8DCE5] bg-white px-4 font-mono text-base tracking-[0.3em] tabular-nums text-[#0F141E] focus:border-[#2451F5] focus:outline-none dark:border-[#252D3F] dark:bg-[#0E131D] dark:text-white"
-                    />
+                    <div className="max-w-sm">
+                      <OtpInput
+                        idPrefix="totp-verify"
+                        value={totpCode}
+                        onChange={setTotpCode}
+                        disabled={totpBusy}
+                      />
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap gap-2">
@@ -584,31 +627,27 @@ export const AccountView: React.FC<AccountViewProps> = ({
                 <p className="text-xs font-medium text-[#394253] dark:text-[#C5CCD9]">
                   Disable authenticator verification
                 </p>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="space-y-3">
                   <input
                     type="password"
                     required
                     placeholder="Current password"
                     value={totpDisablePassword}
                     onChange={(e) => setTotpDisablePassword(e.target.value)}
-                    className="min-h-[44px] rounded-xl border border-[#D8DCE5] bg-white px-3.5 text-sm text-[#0F141E] focus:border-[#2451F5] focus:outline-none dark:border-[#252D3F] dark:bg-[#0E131D] dark:text-white"
+                    className="min-h-[44px] w-full max-w-sm rounded-xl border border-[#D8DCE5] bg-white px-3.5 text-sm text-[#0F141E] focus:border-[#2451F5] focus:outline-none dark:border-[#252D3F] dark:bg-[#0E131D] dark:text-white"
                   />
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    required
-                    placeholder="6-digit OTP"
-                    value={totpDisableCode}
-                    onChange={(e) =>
-                      setTotpDisableCode(e.target.value.replace(/\D/g, '').slice(0, 6))
-                    }
-                    className="min-h-[44px] rounded-xl border border-[#D8DCE5] bg-white px-3.5 font-mono text-sm tracking-[0.2em] tabular-nums text-[#0F141E] focus:border-[#2451F5] focus:outline-none dark:border-[#252D3F] dark:bg-[#0E131D] dark:text-white"
-                  />
+                  <div className="max-w-sm">
+                    <OtpInput
+                      idPrefix="totp-disable"
+                      value={totpDisableCode}
+                      onChange={setTotpDisableCode}
+                      disabled={totpBusy}
+                    />
+                  </div>
                   <button
                     type="submit"
-                    disabled={totpBusy}
-                    className="min-h-[44px] rounded-xl border border-red-200 px-4 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60 dark:border-red-900/50 dark:text-red-400 dark:hover:bg-red-950/30"
+                    disabled={totpBusy || totpDisableCode.length !== 6}
+                    className="min-h-[44px] rounded-xl border border-red-200 px-5 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60 dark:border-red-900/50 dark:text-red-400 dark:hover:bg-red-950/30"
                   >
                     Disable 2FA
                   </button>
@@ -616,7 +655,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
               </form>
             )}
 
-            <div className="mt-5 grid grid-cols-1 gap-3 border-t border-[#ECEFF4] pt-4 text-xs text-[#5C6575] dark:border-[#1F2636] dark:text-[#8E98AA] sm:grid-cols-3">
+            <div className="mt-5 grid grid-cols-1 gap-3 border-t border-[#ECEFF4] pt-4 text-xs text-[#5C6575] dark:border-[#1F2636] dark:text-[#8E98AA] sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <span className="font-medium text-[#0F141E] dark:text-white">TOTP App</span>
                 <div>Ready (RFC 6238)</div>
@@ -624,12 +663,61 @@ export const AccountView: React.FC<AccountViewProps> = ({
               <div>
                 <span className="font-medium text-[#0F141E] dark:text-white">Email OTP (Resend)</span>
                 <div>{providers.emailProviderConfigured ? 'Configured on server' : 'Add RESEND_API_KEY env'}</div>
+                {providers.emailProviderConfigured && (
+                  <button
+                    type="button"
+                    disabled={testingChannel === 'email'}
+                    onClick={() => handleTestOtpChannel('email')}
+                    className="mt-1.5 text-[11px] font-semibold text-[#2451F5] hover:underline disabled:opacity-50 dark:text-[#7899FF]"
+                  >
+                    {testingChannel === 'email' ? 'Sending...' : 'Send test code'}
+                  </button>
+                )}
+              </div>
+              <div>
+                <span className="font-medium text-[#0F141E] dark:text-white">Telegram OTP (Bot API)</span>
+                <div>{providers.telegramProviderConfigured ? 'Configured on server' : 'Add TELEGRAM_BOT_TOKEN'}</div>
+                {providers.telegramProviderConfigured && user.telegramChatId && (
+                  <button
+                    type="button"
+                    disabled={testingChannel === 'telegram'}
+                    onClick={() => handleTestOtpChannel('telegram')}
+                    className="mt-1.5 text-[11px] font-semibold text-[#2451F5] hover:underline disabled:opacity-50 dark:text-[#7899FF]"
+                  >
+                    {testingChannel === 'telegram' ? 'Sending...' : 'Send test code'}
+                  </button>
+                )}
               </div>
               <div>
                 <span className="font-medium text-[#0F141E] dark:text-white">SMS OTP (Twilio)</span>
                 <div>{providers.smsProviderConfigured ? 'Configured on server' : 'Add TWILIO_* env vars'}</div>
               </div>
             </div>
+
+            <form
+              onSubmit={handleSaveTelegram}
+              className="mt-5 flex flex-col gap-3 border-t border-[#ECEFF4] pt-4 dark:border-[#1F2636] sm:flex-row sm:items-end"
+            >
+              <div className="flex-1">
+                <label className="mb-1.5 block text-xs font-medium text-[#394253] dark:text-[#C5CCD9]">
+                  Authorized Telegram Chat ID (for Telegram OTP delivery)
+                </label>
+                <input
+                  type="text"
+                  value={telegramChatId}
+                  onChange={(e) => setTelegramChatId(e.target.value)}
+                  placeholder="e.g. 123456789"
+                  className="min-h-[44px] w-full rounded-xl border border-[#D8DCE5] bg-white px-3.5 font-mono text-xs text-[#0F141E] focus:border-[#2451F5] focus:outline-none dark:border-[#252D3F] dark:bg-[#0E131D] dark:text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={savingTelegram}
+                className="min-h-[44px] shrink-0 rounded-xl border border-[#D8DCE5] bg-white px-4 text-xs font-semibold text-[#0F141E] hover:bg-[#EFF1F5] disabled:opacity-60 dark:border-[#283145] dark:bg-[#19202F] dark:text-white dark:hover:bg-[#222B3F]"
+              >
+                {savingTelegram ? 'Saving...' : 'Save Chat ID'}
+              </button>
+            </form>
           </section>
 
           {/* Change Password */}
@@ -867,11 +955,10 @@ export const AccountView: React.FC<AccountViewProps> = ({
             />
             <div>
               <h2 className="font-display text-lg font-semibold text-[#0F141E] dark:text-white">
-                VELVORA Android Package (Capacitor)
+                VELVORA Android Package
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-[#5C6575] dark:text-[#8E98AA]">
-                Package ID <code className="font-mono text-[#0F141E] dark:text-white">com.velvora.app</code> · Min SDK 24 (Android 7.0) · Target SDK 35 (Android 15).
-                This workspace cannot compile a binary `.apk` inside the browser container, so the full native Android project and a cloud GitHub Actions build workflow are included directly in your repository.
+                Package ID <code className="font-mono text-[#0F141E] dark:text-white">com.velvora.app</code> · Version 2.0.0 · Min SDK 24 · Target SDK 35 · Adaptive launcher icons &amp; native offline retry screen included.
               </p>
             </div>
           </section>
@@ -917,7 +1004,9 @@ export const AccountView: React.FC<AccountViewProps> = ({
               <li>android/app/proguard-rules.pro</li>
               <li>android/app/src/main/AndroidManifest.xml</li>
               <li>android/app/src/main/java/com/velvora/app/MainActivity.java</li>
+              <li>android/app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml</li>
               <li>android/app/src/main/res/mipmap-*/ic_launcher*.png</li>
+              <li>android/app/src/main/res/drawable/ic_launcher_foreground.png</li>
               <li>android/app/src/main/res/drawable/splash_logo.png</li>
               <li>ANDROID_BUILD.md</li>
             </ul>

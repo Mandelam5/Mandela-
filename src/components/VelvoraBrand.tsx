@@ -26,35 +26,52 @@ export const VelvoraLogo: React.FC<{ size?: number; className?: string }> = ({
   </svg>
 );
 
-export const SplashScreen: React.FC<{ fading: boolean }> = ({ fading }) => (
+export const SplashScreen: React.FC<{ fading: boolean; onSkip?: () => void }> = ({
+  fading,
+  onSkip,
+}) => (
   <div
+    onClick={onSkip}
+    role="button"
+    tabIndex={0}
+    onKeyDown={(e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && onSkip) onSkip();
+    }}
     className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0B0E14] text-[#F1F4F9] transition-opacity duration-300 ${
       fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
     }`}
     aria-label="Loading VELVORA"
   >
-    <div className="animate-velvora-splash flex flex-col items-center gap-5">
-      <div className="relative h-20 w-20 overflow-hidden rounded-2xl border border-white/10 shadow-2xl shadow-black/60">
-        <img
-          src={VELVORA_ICON_SRC}
-          alt="VELVORA emblem"
-          referrerPolicy="no-referrer"
-          className="h-full w-full object-cover"
-          onError={(e) => {
-            e.currentTarget.style.display = 'none';
-          }}
-        />
-        <div className="absolute inset-0 -z-10 flex items-center justify-center bg-[#0B0E14]">
-          <VelvoraLogo size={64} />
+    <div className="animate-velvora-splash flex flex-col items-center gap-6">
+      <div className="relative flex h-28 w-28 items-center justify-center rounded-[28px] border border-white/10 bg-[#111621]/90 shadow-2xl shadow-black/70">
+        <div className="absolute inset-2 rounded-[20px] border border-white/[0.06]" />
+        <div className="relative h-20 w-20 overflow-hidden rounded-2xl border border-white/10">
+          <img
+            src={VELVORA_ICON_SRC}
+            alt="VELVORA emblem"
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+            }}
+          />
+          <div className="absolute inset-0 -z-10 flex items-center justify-center bg-[#0B0E14]">
+            <VelvoraLogo size={64} />
+          </div>
         </div>
       </div>
+
       <div className="text-center">
-        <div className="font-display text-2xl font-semibold tracking-[0.22em] text-white">
+        <div className="font-display text-2xl font-semibold tracking-[0.28em] text-white">
           VELVORA
         </div>
-        <div className="mt-1.5 text-xs tracking-wide text-[#8E98AA]">
+        <div className="mt-2 text-xs tracking-wide text-[#8E98AA]">
           Secure Mobile Workspace
         </div>
+      </div>
+
+      <div className="h-[2px] w-28 overflow-hidden rounded-full bg-white/10">
+        <div className="animate-velvora-progress h-full w-full bg-[#4C74FF]" />
       </div>
     </div>
   </div>

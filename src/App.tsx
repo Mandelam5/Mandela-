@@ -1,20 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Activity,
   Bell,
   Home,
   KeyRound,
   Moon,
+  ShieldCheck,
   Sun,
   UserCircle2,
   X,
 } from 'lucide-react';
 import { AccountSection, AccountView } from './components/AccountView';
-import { ActivityView } from './components/ActivityView';
 import { ApisView } from './components/ApisView';
 import { AuthView } from './components/AuthView';
 import { DashboardView } from './components/DashboardView';
 import { NotificationsView } from './components/NotificationsView';
+import { SecurityView } from './components/SecurityView';
 import {
   OfflineIndicator,
   PWAInstallButton,
@@ -25,6 +25,7 @@ import { apiRequest, setAuthToken, setUnauthorizedHandler } from './lib/api';
 import {
   NavTab,
   ProviderCapabilities,
+  SecuritySection,
   ThemeMode,
   ToastNotice,
   UserProfile,
@@ -50,9 +51,9 @@ function getInitialTheme(): ThemeMode {
 
 const NAV_ITEMS: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'home', label: 'Home', icon: Home },
+  { id: 'security', label: 'Security', icon: ShieldCheck },
   { id: 'apis', label: 'APIs', icon: KeyRound },
   { id: 'alerts', label: 'Alerts', icon: Bell },
-  { id: 'activity', label: 'Activity', icon: Activity },
   { id: 'account', label: 'Account', icon: UserCircle2 },
 ];
 
@@ -70,11 +71,13 @@ export default function App() {
     totpSupported: true,
     emailProviderConfigured: false,
     smsProviderConfigured: false,
+    telegramProviderConfigured: false,
     persistentEncryptionKey: false,
   });
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [accountSection, setAccountSection] = useState<AccountSection>('profile');
+  const [securitySection, setSecuritySection] = useState<SecuritySection>('incidents');
   const [unreadCount, setUnreadCount] = useState(0);
   const [toast, setToast] = useState<ToastNotice | null>(null);
 
@@ -168,9 +171,10 @@ export default function App() {
     }
   };
 
-  const handleNavigate = (tab: NavTab, section?: AccountSection) => {
+  const handleNavigate = (tab: NavTab, section?: string) => {
     setActiveTab(tab);
-    if (section) setAccountSection(section);
+    if (tab === 'account' && section) setAccountSection(section as AccountSection);
+    if (tab === 'security' && section) setSecuritySection(section as SecuritySection);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -185,7 +189,15 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] text-[#0F141E] transition-colors dark:bg-[#0B0E14] dark:text-[#F1F4F9]">
-      {showSplash && <SplashScreen fading={splashFading} />}
+      {showSplash && (
+        <SplashScreen
+          fading={splashFading}
+          onSkip={() => {
+            setSplashFading(true);
+            window.setTimeout(() => setShowSplash(false), 180);
+          }}
+        />
+      )}
 
       {!user ? (
         <AuthView
@@ -295,11 +307,13 @@ export default function App() {
                   onUnreadCount={setUnreadCount}
                 />
               )}
+              {activeTab === 'security' && (
+                <SecurityView initialSection={securitySection} onToast={pushToast} />
+              )}
               {activeTab === 'apis' && <ApisView onToast={pushToast} />}
               {activeTab === 'alerts' && (
                 <NotificationsView onUnreadCount={setUnreadCount} onToast={pushToast} />
               )}
-              {activeTab === 'activity' && <ActivityView onToast={pushToast} />}
               {activeTab === 'account' && (
                 <AccountView
                   user={user}

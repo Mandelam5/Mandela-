@@ -29,9 +29,22 @@ import {
   pushNotification,
   sanitizeApiConfig,
   sanitizeUser,
+  sanitizeWhatsAppAccount,
   saveStore,
 } from './server/store.ts';
-import type { SessionRecord, UserRecord } from './server/store.ts';
+import type {
+  SecurityIncidentRecord,
+  SessionRecord,
+  UserRecord,
+  WhatsAppAccountRecord,
+} from './server/store.ts';
+import {
+  generateNumericOtp,
+  hashOtpCode,
+  sendEmailOtp,
+  sendTelegramOtp,
+  verifyOtpHash,
+} from './server/otp.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -66,9 +79,11 @@ function getClientKey(req: Request, suffix = ''): string {
 function pruneExpiredSessions() {
   const store = loadStore();
   const now = Date.now();
-  const before = store.sessions.length;
+  const beforeSessions = store.sessions.length;
+  const beforeChallenges = store.otpChallenges.length;
   store.sessions = store.sessions.filter((s) => new Date(s.expiresAt).getTime() > now);
-  if (store.sessions.length !== before) {
+  store.otpChallenges = store.otpChallenges.filter((c) => new Date(c.expiresAt).getTime() > now);
+  if (store.sessions.length !== beforeSessions || store.otpChallenges.length !== beforeChallenges) {
     saveStore(store);
   }
 }
@@ -184,6 +199,7 @@ const passwordChangeSchema = z.object({
 
 const apiConfigCreateSchema = z.object({
   name: z.string().trim().min(2, 'Enter an endpoint name.').max(60),
+  category: z.enum(['general', 'whatsapp', 'webhook', 'gateway']).optional().default('general'),
   baseUrl: z.string().trim().min(8).max(300),
   authType: z.enum(['none', 'bearer', 'header']),
   headerName: z.string().trim().max(60).optional().default('X-API-Key'),
@@ -193,12 +209,108 @@ const apiConfigCreateSchema = z.object({
 
 const apiConfigUpdateSchema = z.object({
   name: z.string().trim().min(2).max(60).optional(),
+  category: z.enum(['general', 'whatsapp', 'webhook', 'gateway']).optional(),
   baseUrl: z.string().trim().min(8).max(300).optional(),
   authType: z.enum(['none', 'bearer', 'header']).optional(),
   headerName: z.string().trim().max(60).optional(),
   apiKey: z.string().trim().max(512).optional(),
   keepExistingKey: z.boolean().optional(),
   enabled: z.boolean().optional(),
+});
+
+const whatsappAccountCreateSchema = z.object({
+  label: z.string().trim().min(2, 'Enter an integration label.').max(60),
+  displayPhoneNumber: z.string().trim().max(32).optional().default(''),
+  phoneNumberId: z
+    .string()
+    .trim()
+    .regex(/^\d{5,30}$/, 'Phone Number ID must contain 5–30 digits.'),
+  wabaId: z
+    .string()
+    .trim()
+    .regex(/^\d{5,30}$/, 'WhatsApp Business Account ID must contain 5–30 digits.')
+    .or(z.literal(''))
+    .optional()
+    .default(''),
+  apiVersion: z
+    .string()
+    .trim()
+    .regex(/^v\d{2}\.\d$/, 'API version should look like v21.0.')
+    .optional()
+    .default('v21.0'),
+  accessToken: z.string().trim().max(1024).optional().default(''),
+});
+
+const whatsappAccountUpdateSchema = z.object({
+  label: z.string().trim().min(2).max(60).optional(),
+  displayPhoneNumber: z.string().trim().max(32).optional(),
+  phoneNumberId: z
+    .string()
+    .trim()
+    .regex(/^\d{5,30}$/, 'Phone Number ID must contain 5–30 digits.')
+    .optional(),
+  wabaId: z
+    .string()
+    .trim()
+    .regex(/^\d{5,30}$/, 'WhatsApp Business Account ID must contain 5–30 digits.')
+    .or(z.literal(''))
+    .optional(),
+  apiVersion: z
+    .string()
+    .trim()
+    .regex(/^v\d{2}\.\d$/, 'API version should look like v21.0.')
+    .optional(),
+  accessToken: z.string().trim().max(1024).optional(),
+  keepExistingToken: z.boolean().optional(),
+});
+
+const incidentCreateSchema = z.object({
+  title: z.string().trim().min(3, 'Provide a concise incident title.').max(100),
+  category: z.enum([
+    'phishing',
+    'impersonation',
+    'unauthorized_access',
+    'spam_abuse',
+    'suspicious_api',
+    'other',
+  ]),
+  severity: z.enum(['low', 'medium', 'high', 'critical']),
+  referenceContact: z.string().trim().max(80).optional().default(''),
+  description: z.string().trim().min(5, 'Describe what occurred.').max(1200),
+  evidenceRef: z.string().trim().max(240).optional().default(''),
+  whatsappAccountId: z.string().trim().max(64).nullable().optional(),
+});
+
+const incidentUpdateSchema = z.object({
+  status: z.enum(['open', 'under_review', 'resolved', 'dismissed']).optional(),
+  severity: z.enum(['low', 'medium', 'high', 'critical']).optional(),
+  reviewNotes: z.string().trim().max(1200).optional(),
+});
+
+const otpRequestSchema = z.object({
+  email: z.string().trim().email('Enter a valid account email.').max(120),
+  channel: z.enum(['email', 'telegram']),
+  purpose: z.enum(['recover']).default('recover'),
+});
+
+const otpRecoverSchema = z.object({
+  email: z.string().trim().email('Enter a valid account email.').max(120),
+  channel: z.enum(['email', 'telegram']),
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit verification code.'),
+  newPassword: z
+    .string()
+    .min(8, 'New password must be at least 8 characters.')
+    .max(128)
+    .regex(/[A-Za-z]/, 'New password must include a letter.')
+    .regex(/[0-9]/, 'New password must include a number.'),
+});
+
+const securityChannelsSchema = z.object({
+  telegramChatId: z
+    .string()
+    .trim()
+    .regex(/^-?\d{5,20}$/, 'Enter a numeric Telegram Chat ID (5–20 digits).')
+    .or(z.literal('')),
 });
 
 const notificationCreateSchema = z.object({
@@ -267,6 +379,7 @@ async function startServer() {
       totpEnabled: false,
       totpEncryptedSecret: null,
       totpPendingEncryptedSecret: null,
+      telegramChatId: '',
       createdAt: now,
       updatedAt: now,
     };
@@ -384,6 +497,148 @@ async function startServer() {
     res.json({ ok: true, message: 'Password updated. Sign in with your new password.' });
   });
 
+  // --- Email / Telegram OTP Challenge (Authorized Server Providers Only) ---
+  app.post('/api/auth/otp/request', async (req, res) => {
+    if (!checkRateLimit(getClientKey(req, 'otp_req'), 6, 15 * 60 * 1000)) {
+      res.status(429).json({ error: 'Too many code requests. Please wait a few minutes.' });
+      return;
+    }
+    const parsed = otpRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid OTP request.' });
+      return;
+    }
+    const caps = getProviderCapabilities();
+    if (parsed.data.channel === 'email' && !caps.emailProviderConfigured) {
+      res.status(503).json({
+        error: 'Email OTP delivery is not configured on this server. Set RESEND_API_KEY and OTP_EMAIL_FROM.',
+      });
+      return;
+    }
+    if (parsed.data.channel === 'telegram' && !caps.telegramProviderConfigured) {
+      res.status(503).json({
+        error: 'Telegram OTP delivery is not configured on this server. Set TELEGRAM_BOT_TOKEN.',
+      });
+      return;
+    }
+
+    const email = parsed.data.email.toLowerCase();
+    const store = loadStore();
+    const user = store.users.find((u) => u.email === email);
+    if (!user) {
+      // Uniform response to avoid account enumeration
+      res.json({ ok: true, message: 'If an eligible account matches, a 6-digit code has been sent.' });
+      return;
+    }
+    if (parsed.data.channel === 'telegram' && !user.telegramChatId) {
+      res.json({ ok: true, message: 'If an eligible account matches, a 6-digit code has been sent.' });
+      return;
+    }
+
+    const challengeId = newId('otp');
+    const code = generateNumericOtp();
+    const now = new Date();
+    const delivery =
+      parsed.data.channel === 'email'
+        ? await sendEmailOtp(user.email, code, 'Password recovery')
+        : await sendTelegramOtp(user.telegramChatId, code, 'Password recovery');
+
+    if (!delivery.ok) {
+      res.status(502).json({ error: delivery.error || 'Could not send verification code.' });
+      return;
+    }
+
+    // Replace any existing recovery challenge for the same user & channel
+    store.otpChallenges = store.otpChallenges.filter(
+      (c) => !(c.userId === user.id && c.channel === parsed.data.channel && c.purpose === 'recover')
+    );
+    store.otpChallenges.push({
+      id: challengeId,
+      userId: user.id,
+      channel: parsed.data.channel,
+      purpose: 'recover',
+      codeHash: hashOtpCode(challengeId, code),
+      attempts: 0,
+      expiresAt: new Date(now.getTime() + 10 * 60 * 1000).toISOString(),
+      createdAt: now.toISOString(),
+    });
+    logActivity(
+      store,
+      user.id,
+      'OTP code requested',
+      'security',
+      `Sent password recovery code via ${parsed.data.channel}`,
+      parseDeviceLabel(req.headers['user-agent'])
+    );
+    saveStore(store);
+    res.json({ ok: true, message: 'If an eligible account matches, a 6-digit code has been sent.' });
+  });
+
+  app.post('/api/auth/otp/verify-recover', (req, res) => {
+    if (!checkRateLimit(getClientKey(req, 'otp_verify'), 12, 15 * 60 * 1000)) {
+      res.status(429).json({ error: 'Too many verification attempts. Please wait before trying again.' });
+      return;
+    }
+    const parsed = otpRecoverSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid verification request.' });
+      return;
+    }
+    const email = parsed.data.email.toLowerCase();
+    const store = loadStore();
+    const user = store.users.find((u) => u.email === email);
+    if (!user) {
+      res.status(401).json({ error: 'Invalid or expired verification code.' });
+      return;
+    }
+    const challenge = store.otpChallenges.find(
+      (c) =>
+        c.userId === user.id &&
+        c.channel === parsed.data.channel &&
+        c.purpose === 'recover' &&
+        new Date(c.expiresAt).getTime() > Date.now()
+    );
+    if (!challenge) {
+      res.status(401).json({ error: 'Code expired or not requested. Request a new code.' });
+      return;
+    }
+    if (challenge.attempts >= 5) {
+      store.otpChallenges = store.otpChallenges.filter((c) => c.id !== challenge.id);
+      saveStore(store);
+      res.status(429).json({ error: 'Too many incorrect attempts. Request a new code.' });
+      return;
+    }
+    if (!verifyOtpHash(challenge.id, parsed.data.code, challenge.codeHash)) {
+      challenge.attempts += 1;
+      saveStore(store);
+      res.status(401).json({ error: 'Invalid 6-digit verification code.' });
+      return;
+    }
+    // Consume challenge, update password, revoke all sessions
+    store.otpChallenges = store.otpChallenges.filter((c) => c.id !== challenge.id);
+    user.passwordHash = hashPassword(parsed.data.newPassword);
+    user.updatedAt = new Date().toISOString();
+    store.sessions = store.sessions.filter((s) => s.userId !== user.id);
+    const deviceLabel = parseDeviceLabel(req.headers['user-agent']);
+    logActivity(
+      store,
+      user.id,
+      'Password recovered',
+      'security',
+      `Password reset via ${parsed.data.channel} OTP; all sessions revoked`,
+      deviceLabel
+    );
+    pushNotification(
+      store,
+      user.id,
+      'Password reset completed',
+      `Your password was updated using ${parsed.data.channel} OTP verification and previous sessions were signed out.`,
+      'security'
+    );
+    saveStore(store);
+    res.json({ ok: true, message: 'Password updated. Sign in with your new password.' });
+  });
+
   // --- Profile & Settings ---
   app.get('/api/me', requireAuth, (req: AuthedRequest, res) => {
     res.json({
@@ -421,6 +676,53 @@ async function startServer() {
     logActivity(store, user.id, 'Settings saved', 'settings', 'Updated appearance or alert preferences', req.session!.deviceLabel);
     saveStore(store);
     res.json({ user: sanitizeUser(user) });
+  });
+
+  app.patch('/api/me/security-channels', requireAuth, (req: AuthedRequest, res) => {
+    const parsed = securityChannelsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid Telegram Chat ID.' });
+      return;
+    }
+    const store = loadStore();
+    const user = store.users.find((u) => u.id === req.user!.id)!;
+    user.telegramChatId = parsed.data.telegramChatId;
+    user.updatedAt = new Date().toISOString();
+    logActivity(
+      store,
+      user.id,
+      user.telegramChatId ? 'Telegram OTP linked' : 'Telegram OTP unlinked',
+      'security',
+      user.telegramChatId ? 'Saved authorized Telegram Chat ID for OTP delivery' : 'Removed linked Telegram Chat ID',
+      req.session!.deviceLabel
+    );
+    saveStore(store);
+    res.json({ user: sanitizeUser(user) });
+  });
+
+  app.post('/api/me/otp/test', requireAuth, async (req: AuthedRequest, res) => {
+    if (!checkRateLimit(getClientKey(req, `otp_test_${req.user!.id}`), 5, 10 * 60 * 1000)) {
+      res.status(429).json({ error: 'Wait a moment before sending another test code.' });
+      return;
+    }
+    const channel = req.body?.channel === 'telegram' ? 'telegram' : req.body?.channel === 'email' ? 'email' : null;
+    if (!channel) {
+      res.status(400).json({ error: 'Select either email or telegram.' });
+      return;
+    }
+    const code = generateNumericOtp();
+    const delivery =
+      channel === 'email'
+        ? await sendEmailOtp(req.user!.email, code, 'Channel test')
+        : await sendTelegramOtp(req.user!.telegramChatId, code, 'Channel test');
+    if (!delivery.ok) {
+      res.status(503).json({ error: delivery.error || 'Delivery failed.' });
+      return;
+    }
+    const store = loadStore();
+    logActivity(store, req.user!.id, 'OTP channel test sent', 'security', `Dispatched test code via ${channel}`, req.session!.deviceLabel);
+    saveStore(store);
+    res.json({ ok: true, message: `Test code sent via ${channel}.` });
   });
 
   app.post('/api/me/password', requireAuth, (req: AuthedRequest, res) => {
@@ -589,14 +891,16 @@ async function startServer() {
     const store = loadStore();
     const userId = req.user!.id;
     const now = Date.now();
+    const dayAgo = now - 24 * 60 * 60 * 1000;
     const userApis = store.apiConfigs.filter((a) => a.userId === userId);
+    const userWabas = store.whatsappAccounts.filter((w) => w.userId === userId);
+    const userIncidents = store.securityIncidents.filter((i) => i.userId === userId);
     const userNotifs = store.notifications.filter((n) => n.userId === userId);
     const userActivity = store.activityLog.filter((a) => a.userId === userId);
     const activeSessions = store.sessions.filter(
       (s) => s.userId === userId && new Date(s.expiresAt).getTime() > now
     );
 
-    // Build 7-day real activity chart from user's logged events
     const days: { dateKey: string; label: string; events: number }[] = [];
     for (let i = 6; i >= 0; i--) {
       const d = new Date();
@@ -613,21 +917,399 @@ async function startServer() {
     }
 
     const reachableApis = userApis.filter((a) => a.lastStatus === 'reachable').length;
+    const errorApis = userApis.filter((a) => a.lastStatus === 'error').length;
+    const whatsappConnected = userWabas.filter((w) => w.status === 'connected').length;
+    const whatsappErrors = userWabas.filter((w) => w.status === 'error').length;
+    const openIncidentsList = userIncidents.filter(
+      (i) => i.status === 'open' || i.status === 'under_review'
+    );
+    const highCriticalIncidents = openIncidentsList.filter(
+      (i) => i.severity === 'high' || i.severity === 'critical'
+    ).length;
+
+    // Rule-based security findings derived strictly from real user records
+    const securityFindings: {
+      id: string;
+      severity: 'info' | 'warning' | 'critical';
+      title: string;
+      detail: string;
+      actionTab: 'home' | 'security' | 'apis' | 'alerts' | 'account';
+      actionSection?: string;
+    }[] = [];
+
+    const failed2faRecent = userActivity.filter(
+      (a) => a.action === 'Failed 2FA verification' && new Date(a.createdAt).getTime() >= dayAgo
+    ).length;
+    if (failed2faRecent > 0) {
+      securityFindings.push({
+        id: 'failed-2fa',
+        severity: failed2faRecent >= 3 ? 'critical' : 'warning',
+        title: `${failed2faRecent} failed 2FA attempt${failed2faRecent === 1 ? '' : 's'} (24h)`,
+        detail: 'Review active sessions and rotate your password if you did not initiate these sign-ins.',
+        actionTab: 'account',
+        actionSection: 'security',
+      });
+    }
+    if (highCriticalIncidents > 0) {
+      securityFindings.push({
+        id: 'high-incidents',
+        severity: 'critical',
+        title: `${highCriticalIncidents} high-priority open incident${highCriticalIncidents === 1 ? '' : 's'}`,
+        detail: 'Open the manual review queue to inspect documented events and official reporting steps.',
+        actionTab: 'security',
+        actionSection: 'incidents',
+      });
+    }
+    if (whatsappErrors > 0) {
+      securityFindings.push({
+        id: 'waba-errors',
+        severity: 'warning',
+        title: `${whatsappErrors} WhatsApp integration${whatsappErrors === 1 ? '' : 's'} reporting errors`,
+        detail: 'Check System User token permissions and Phone Number ID connectivity.',
+        actionTab: 'security',
+        actionSection: 'whatsapp',
+      });
+    }
+    if (errorApis > 0) {
+      securityFindings.push({
+        id: 'api-errors',
+        severity: 'warning',
+        title: `${errorApis} API endpoint${errorApis === 1 ? '' : 's'} unreachable`,
+        detail: 'Run connection diagnostics to inspect HTTP status codes and timeouts.',
+        actionTab: 'apis',
+      });
+    }
+    if (!req.user!.totpEnabled) {
+      securityFindings.push({
+        id: 'no-2fa',
+        severity: 'info',
+        title: 'Two-factor authentication is off',
+        detail: 'Pair an authenticator app (RFC 6238) to protect sign-ins and account recovery.',
+        actionTab: 'account',
+        actionSection: 'security',
+      });
+    }
+    if (activeSessions.length > 2) {
+      securityFindings.push({
+        id: 'many-sessions',
+        severity: 'info',
+        title: `${activeSessions.length} active device sessions`,
+        detail: 'Revoke unrecognized devices from Account Security.',
+        actionTab: 'account',
+        actionSection: 'security',
+      });
+    }
 
     res.json({
       stats: {
         activeSessions: activeSessions.length,
         configuredApis: userApis.length,
         reachableApis,
+        errorApis,
         unreadNotifications: userNotifs.filter((n) => !n.read).length,
         totalActivity: userActivity.length,
         twoFactorActive: req.user!.totpEnabled,
+        whatsappTotal: userWabas.length,
+        whatsappConnected,
+        whatsappErrors,
+        openIncidents: openIncidentsList.length,
+        highCriticalIncidents,
       },
+      securityFindings,
       activitySeries: days,
       recentActivity: userActivity.slice(0, 6),
       recentNotifications: userNotifs.slice(0, 4),
       providers: getProviderCapabilities(),
     });
+  });
+
+  // --- Authorized WhatsApp Business Cloud API Integrations ---
+  app.get('/api/whatsapp/accounts', requireAuth, (req: AuthedRequest, res) => {
+    const store = loadStore();
+    const accounts = store.whatsappAccounts
+      .filter((a) => a.userId === req.user!.id)
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      .map(sanitizeWhatsAppAccount);
+    res.json({ accounts });
+  });
+
+  app.post('/api/whatsapp/accounts', requireAuth, (req: AuthedRequest, res) => {
+    const parsed = whatsappAccountCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid WhatsApp integration details.' });
+      return;
+    }
+    const store = loadStore();
+    const now = new Date().toISOString();
+    const rawToken = parsed.data.accessToken || '';
+    const record: WhatsAppAccountRecord = {
+      id: newId('waba'),
+      userId: req.user!.id,
+      label: parsed.data.label,
+      displayPhoneNumber: parsed.data.displayPhoneNumber || '',
+      phoneNumberId: parsed.data.phoneNumberId,
+      wabaId: parsed.data.wabaId || '',
+      verifiedName: '',
+      apiVersion: parsed.data.apiVersion || 'v21.0',
+      tokenEncrypted: rawToken ? encryptSecret(rawToken) : '',
+      tokenPreview: rawToken ? maskSecret(rawToken) : '',
+      status: 'unverified',
+      qualityRating: 'UNKNOWN',
+      lastError: null,
+      lastCheckedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.whatsappAccounts.push(record);
+    logActivity(
+      store,
+      req.user!.id,
+      'WhatsApp account added',
+      'security',
+      `Registered ${record.label} (Phone ID ${record.phoneNumberId})`,
+      req.session!.deviceLabel
+    );
+    saveStore(store);
+    res.status(201).json({ account: sanitizeWhatsAppAccount(record) });
+  });
+
+  app.patch('/api/whatsapp/accounts/:id', requireAuth, (req: AuthedRequest, res) => {
+    const parsed = whatsappAccountUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid update.' });
+      return;
+    }
+    const store = loadStore();
+    const record = store.whatsappAccounts.find((a) => a.id === req.params.id && a.userId === req.user!.id);
+    if (!record) {
+      res.status(404).json({ error: 'WhatsApp integration not found.' });
+      return;
+    }
+    if (parsed.data.label !== undefined) record.label = parsed.data.label;
+    if (parsed.data.displayPhoneNumber !== undefined) record.displayPhoneNumber = parsed.data.displayPhoneNumber;
+    if (parsed.data.phoneNumberId !== undefined) record.phoneNumberId = parsed.data.phoneNumberId;
+    if (parsed.data.wabaId !== undefined) record.wabaId = parsed.data.wabaId;
+    if (parsed.data.apiVersion !== undefined) record.apiVersion = parsed.data.apiVersion;
+    if (!parsed.data.keepExistingToken && parsed.data.accessToken !== undefined) {
+      const rawToken = parsed.data.accessToken;
+      record.tokenEncrypted = rawToken ? encryptSecret(rawToken) : '';
+      record.tokenPreview = rawToken ? maskSecret(rawToken) : '';
+    }
+    record.updatedAt = new Date().toISOString();
+    logActivity(store, req.user!.id, 'WhatsApp account updated', 'security', `Updated ${record.label}`, req.session!.deviceLabel);
+    saveStore(store);
+    res.json({ account: sanitizeWhatsAppAccount(record) });
+  });
+
+  app.delete('/api/whatsapp/accounts/:id', requireAuth, (req: AuthedRequest, res) => {
+    const store = loadStore();
+    const record = store.whatsappAccounts.find((a) => a.id === req.params.id && a.userId === req.user!.id);
+    if (!record) {
+      res.status(404).json({ error: 'WhatsApp integration not found.' });
+      return;
+    }
+    store.whatsappAccounts = store.whatsappAccounts.filter((a) => a.id !== record.id);
+    logActivity(store, req.user!.id, 'WhatsApp account removed', 'security', `Removed ${record.label}`, req.session!.deviceLabel);
+    saveStore(store);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/whatsapp/accounts/:id/check', requireAuth, async (req: AuthedRequest, res) => {
+    const store = loadStore();
+    const record = store.whatsappAccounts.find((a) => a.id === req.params.id && a.userId === req.user!.id);
+    if (!record) {
+      res.status(404).json({ error: 'WhatsApp integration not found.' });
+      return;
+    }
+    const token = record.tokenEncrypted ? decryptSecret(record.tokenEncrypted) : null;
+    if (!token) {
+      record.status = 'error';
+      record.lastError = 'No encrypted System User token saved for this account.';
+      record.lastCheckedAt = new Date().toISOString();
+      record.updatedAt = record.lastCheckedAt;
+      saveStore(store);
+      res.status(400).json({ error: record.lastError, account: sanitizeWhatsAppAccount(record) });
+      return;
+    }
+    if (!/^v\d{2}\.\d$/.test(record.apiVersion) || !/^\d{5,30}$/.test(record.phoneNumberId)) {
+      res.status(400).json({ error: 'Invalid API version or Phone Number ID format.' });
+      return;
+    }
+
+    const graphUrl = `https://graph.facebook.com/${record.apiVersion}/${record.phoneNumberId}?fields=display_phone_number,verified_name,quality_rating`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6000);
+    try {
+      const upstream = await fetch(graphUrl, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      const body = (await upstream.json().catch(() => ({}))) as {
+        display_phone_number?: string;
+        verified_name?: string;
+        quality_rating?: string;
+        error?: { message?: string };
+      };
+      const now = new Date().toISOString();
+      record.lastCheckedAt = now;
+      record.updatedAt = now;
+
+      if (!upstream.ok) {
+        record.status = 'error';
+        record.lastError = body.error?.message || `Meta Graph API returned HTTP ${upstream.status}.`;
+        logActivity(store, req.user!.id, 'WhatsApp check failed', 'security', `${record.label}: ${record.lastError}`, req.session!.deviceLabel);
+        if (req.user!.securityAlerts) {
+          pushNotification(store, req.user!.id, 'WhatsApp check failed', `${record.label}: ${record.lastError}`, 'security');
+        }
+        saveStore(store);
+        res.json({ account: sanitizeWhatsAppAccount(record), error: record.lastError });
+        return;
+      }
+
+      record.status = 'connected';
+      record.lastError = null;
+      if (typeof body.display_phone_number === 'string') record.displayPhoneNumber = body.display_phone_number;
+      if (typeof body.verified_name === 'string') record.verifiedName = body.verified_name;
+      if (typeof body.quality_rating === 'string') record.qualityRating = body.quality_rating;
+      logActivity(
+        store,
+        req.user!.id,
+        'WhatsApp account verified',
+        'security',
+        `${record.label} connected (${record.verifiedName || record.phoneNumberId}, quality: ${record.qualityRating})`,
+        req.session!.deviceLabel
+      );
+      saveStore(store);
+      res.json({ account: sanitizeWhatsAppAccount(record) });
+    } catch (err) {
+      const now = new Date().toISOString();
+      record.status = 'error';
+      record.lastCheckedAt = now;
+      record.updatedAt = now;
+      record.lastError =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Meta Graph API request timed out after 6 seconds.'
+          : 'Could not reach graph.facebook.com.';
+      logActivity(store, req.user!.id, 'WhatsApp check failed', 'security', `${record.label}: ${record.lastError}`, req.session!.deviceLabel);
+      saveStore(store);
+      res.json({ account: sanitizeWhatsAppAccount(record), error: record.lastError });
+    } finally {
+      clearTimeout(timeout);
+    }
+  });
+
+  // --- Security Incident & Manual Review Log ---
+  app.get('/api/security/incidents', requireAuth, (req: AuthedRequest, res) => {
+    const status = typeof req.query.status === 'string' ? req.query.status : 'all';
+    const severity = typeof req.query.severity === 'string' ? req.query.severity : 'all';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+    const store = loadStore();
+    let items = store.securityIncidents
+      .filter((i) => i.userId === req.user!.id)
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    if (status !== 'all') items = items.filter((i) => i.status === status);
+    if (severity !== 'all') items = items.filter((i) => i.severity === severity);
+    if (q) {
+      items = items.filter(
+        (i) =>
+          i.title.toLowerCase().includes(q) ||
+          i.description.toLowerCase().includes(q) ||
+          i.referenceContact.toLowerCase().includes(q) ||
+          i.category.toLowerCase().includes(q)
+      );
+    }
+    res.json({ incidents: items });
+  });
+
+  app.post('/api/security/incidents', requireAuth, (req: AuthedRequest, res) => {
+    const parsed = incidentCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid incident details.' });
+      return;
+    }
+    const store = loadStore();
+    const now = new Date().toISOString();
+    const record: SecurityIncidentRecord = {
+      id: newId('inc'),
+      userId: req.user!.id,
+      title: parsed.data.title,
+      category: parsed.data.category,
+      severity: parsed.data.severity,
+      status: 'open',
+      referenceContact: parsed.data.referenceContact || '',
+      description: parsed.data.description,
+      reviewNotes: '',
+      evidenceRef: parsed.data.evidenceRef || '',
+      whatsappAccountId: parsed.data.whatsappAccountId || null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.securityIncidents.unshift(record);
+    logActivity(
+      store,
+      req.user!.id,
+      'Security incident logged',
+      'security',
+      `[${record.severity.toUpperCase()}] ${record.title}`,
+      req.session!.deviceLabel
+    );
+    if (req.user!.securityAlerts && (record.severity === 'high' || record.severity === 'critical')) {
+      pushNotification(
+        store,
+        req.user!.id,
+        `New ${record.severity} security incident`,
+        record.title,
+        'security'
+      );
+    }
+    saveStore(store);
+    res.status(201).json({ incident: record });
+  });
+
+  app.patch('/api/security/incidents/:id', requireAuth, (req: AuthedRequest, res) => {
+    const parsed = incidentUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid incident update.' });
+      return;
+    }
+    const store = loadStore();
+    const record = store.securityIncidents.find((i) => i.id === req.params.id && i.userId === req.user!.id);
+    if (!record) {
+      res.status(404).json({ error: 'Incident not found.' });
+      return;
+    }
+    if (parsed.data.status !== undefined) record.status = parsed.data.status;
+    if (parsed.data.severity !== undefined) record.severity = parsed.data.severity;
+    if (parsed.data.reviewNotes !== undefined) record.reviewNotes = parsed.data.reviewNotes;
+    record.updatedAt = new Date().toISOString();
+    logActivity(
+      store,
+      req.user!.id,
+      'Incident review updated',
+      'security',
+      `${record.title} → ${record.status.replace('_', ' ')}`,
+      req.session!.deviceLabel
+    );
+    saveStore(store);
+    res.json({ incident: record });
+  });
+
+  app.delete('/api/security/incidents/:id', requireAuth, (req: AuthedRequest, res) => {
+    const store = loadStore();
+    const record = store.securityIncidents.find((i) => i.id === req.params.id && i.userId === req.user!.id);
+    if (!record) {
+      res.status(404).json({ error: 'Incident not found.' });
+      return;
+    }
+    store.securityIncidents = store.securityIncidents.filter((i) => i.id !== record.id);
+    logActivity(store, req.user!.id, 'Incident removed', 'security', `Removed "${record.title}"`, req.session!.deviceLabel);
+    saveStore(store);
+    res.json({ ok: true });
   });
 
   // --- API Configuration ---
@@ -658,6 +1340,7 @@ async function startServer() {
       id: newId('api'),
       userId: req.user!.id,
       name: parsed.data.name,
+      category: parsed.data.category || 'general',
       baseUrl: urlCheck.url!.toString().replace(/\/$/, ''),
       authType: parsed.data.authType,
       headerName: parsed.data.headerName || 'X-API-Key',
@@ -667,6 +1350,7 @@ async function startServer() {
       lastStatus: 'untested' as const,
       lastHttpCode: null,
       lastLatencyMs: null,
+      lastError: null,
       lastCheckedAt: null,
       createdAt: now,
       updatedAt: now,
@@ -701,6 +1385,7 @@ async function startServer() {
       record.baseUrl = urlCheck.url!.toString().replace(/\/$/, '');
     }
     if (parsed.data.name !== undefined) record.name = parsed.data.name;
+    if (parsed.data.category !== undefined) record.category = parsed.data.category;
     if (parsed.data.authType !== undefined) record.authType = parsed.data.authType;
     if (parsed.data.headerName !== undefined) record.headerName = parsed.data.headerName || 'X-API-Key';
     if (parsed.data.enabled !== undefined) record.enabled = parsed.data.enabled;
@@ -741,9 +1426,10 @@ async function startServer() {
       record.lastStatus = 'error';
       record.lastHttpCode = null;
       record.lastLatencyMs = null;
+      record.lastError = safeCheck.error || 'Endpoint URL blocked.';
       record.lastCheckedAt = new Date().toISOString();
       saveStore(store);
-      res.status(400).json({ error: safeCheck.error || 'Endpoint URL blocked.', api: sanitizeApiConfig(record) });
+      res.status(400).json({ error: record.lastError, api: sanitizeApiConfig(record) });
       return;
     }
 
@@ -773,6 +1459,7 @@ async function startServer() {
       record.lastStatus = upstream.status < 500 ? 'reachable' : 'error';
       record.lastHttpCode = upstream.status;
       record.lastLatencyMs = latencyMs;
+      record.lastError = upstream.status >= 500 ? `Server responded HTTP ${upstream.status}` : null;
       record.lastCheckedAt = new Date().toISOString();
       record.updatedAt = record.lastCheckedAt;
       logActivity(
@@ -783,17 +1470,24 @@ async function startServer() {
         `${record.name} responded HTTP ${upstream.status} in ${latencyMs} ms`,
         req.session!.deviceLabel
       );
+      if (upstream.status >= 500 && req.user!.apiAlerts) {
+        pushNotification(store, req.user!.id, 'API check returned error', `${record.name} responded HTTP ${upstream.status}.`, 'api');
+      }
       saveStore(store);
       res.json({ api: sanitizeApiConfig(record), status: upstream.status, latencyMs });
     } catch (err) {
       const latencyMs = Date.now() - start;
+      const reason = err instanceof Error && err.name === 'AbortError' ? 'Timed out after 6 seconds' : 'Could not reach endpoint';
       record.lastStatus = 'error';
       record.lastHttpCode = null;
       record.lastLatencyMs = latencyMs;
+      record.lastError = reason;
       record.lastCheckedAt = new Date().toISOString();
       record.updatedAt = record.lastCheckedAt;
-      const reason = err instanceof Error && err.name === 'AbortError' ? 'Timed out after 6 seconds' : 'Could not reach endpoint';
       logActivity(store, req.user!.id, 'API check failed', 'api', `${record.name}: ${reason}`, req.session!.deviceLabel);
+      if (req.user!.apiAlerts) {
+        pushNotification(store, req.user!.id, 'API unreachable', `${record.name}: ${reason}`, 'api');
+      }
       saveStore(store);
       res.json({ api: sanitizeApiConfig(record), error: reason, latencyMs });
     } finally {
@@ -900,6 +1594,10 @@ async function startServer() {
         .filter((s) => s.userId === userId)
         .map((s) => ({ id: s.id, deviceLabel: s.deviceLabel, createdAt: s.createdAt, lastActiveAt: s.lastActiveAt })),
       apiConfigurations: store.apiConfigs.filter((a) => a.userId === userId).map(sanitizeApiConfig),
+      whatsappAccounts: store.whatsappAccounts
+        .filter((w) => w.userId === userId)
+        .map(sanitizeWhatsAppAccount),
+      securityIncidents: store.securityIncidents.filter((i) => i.userId === userId),
       notifications: store.notifications.filter((n) => n.userId === userId),
       activityHistory: store.activityLog.filter((a) => a.userId === userId),
     };

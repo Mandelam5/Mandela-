@@ -55,13 +55,34 @@
     opacity: 0;
     transform: scale(0.92);
   }
-  55% {
+  60% {
     opacity: 1;
     transform: scale(1);
   }
   100% {
     opacity: 1;
     transform: scale(1);
+  }
+}
+
+@keyframes velvora-progress-sweep {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes velvora-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20%, 60% {
+    transform: translateX(-5px);
+  }
+  40%, 80% {
+    transform: translateX(5px);
   }
 }
 
@@ -73,9 +94,20 @@
   animation: velvora-splash-mark 650ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+.animate-velvora-progress {
+  transform-origin: left center;
+  animation: velvora-progress-sweep 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-velvora-shake {
+  animation: velvora-shake 280ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-velvora-enter,
-  .animate-velvora-splash {
+  .animate-velvora-splash,
+  .animate-velvora-progress,
+  .animate-velvora-shake {
     animation: none !important;
   }
 }
